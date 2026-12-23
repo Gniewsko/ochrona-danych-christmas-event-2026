@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SYS://DEFENDER — Ochrona Danych (Piu Piu!)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="game-canvas" aria-label="Arena gry SYS://DEFENDER"></canvas>
+
+    <!-- Górny HUD podczas gry -->
+    <div id="hud" class="hud hidden" aria-hidden="true">
+      <div class="hud-left">
+        <div class="stat-pill">
+          <span class="stat-label">INFORMATYK <span id="hud-lvl" class="lvl-tag">LVL 1</span></span>
+          <div class="bar-wrap hp-wrap">
+            <div id="hud-hp-bar" class="bar-fill hp-fill"></div>
+            <span id="hud-hp-text" class="bar-text">100/100</span>
+          </div>
+          <div class="bar-wrap xp-wrap" title="Doświadczenie (XP) — zbieraj kryształy danych, aby zdobyć ulepszenia!">
+            <div id="hud-xp-bar" class="bar-fill xp-fill"></div>
+            <span id="hud-xp-text" class="bar-text xp-text">XP 0/80</span>
+          </div>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">BAZA DANYCH</span>
+          <div class="bar-wrap db-wrap">
+            <div id="hud-db-bar" class="bar-fill db-fill"></div>
+            <span id="hud-db-text" class="bar-text">100%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="wave-badge">
+          <span class="stat-label">FALA</span>
+          <span id="hud-wave" class="wave-num">1</span>
+        </div>
+        <div class="score-box">
+          <span id="hud-score" class="score-num">0</span>
+          <span id="hud-combo" class="combo-badge hidden">x2</span>
+        </div>
+        <div id="hud-overdrive" class="overdrive-pill hidden">⚡ OVERDRIVE ⚡</div>
+        <div id="hud-boss-wrap" class="boss-wrap hidden">
+          <span id="hud-boss-name" class="boss-name">ZERO-DAY ROOTKIT</span>
+          <div class="bar-wrap boss-bar-wrap">
+            <div id="hud-boss-bar" class="bar-fill boss-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="ability-strip">
+          <div id="ab-dash" class="ability-chip" title="Tunel VPN (Shift)">
+            <span class="ab-key">SHIFT</span>
+            <span class="ab-name">VPN</span>
+            <div class="ab-cd"></div>
+          </div>
+          <div id="ab-emp" class="ability-chip" title="Impuls Firewall (E lub PPM)">
+            <span class="ab-key">E / PPM</span>
+            <span class="ab-name">FIREWALL</span>
+            <div class="ab-cd"></div>
+          </div>
+          <button id="btn-hud-skin" class="hud-btn" type="button" title="Zmień wygląd informatyka">
+            SKIN
+          </button>
+          <button id="btn-autoaim" class="hud-btn" type="button" title="Przełącz Auto-Celowanie (Q)">
+            AUTO: <span id="autoaim-state">OFF</span>
+          </button>
+          <button id="btn-mute" class="hud-btn" type="button" title="Dźwięk (M)">
+            SFX
+          </button>
+          <button id="btn-pause" class="hud-btn" type="button" title="Pauza (P / Esc)">
+            II
+          </button>
+        </div>
+        <div id="active-buffs" class="buff-strip"></div>
+        <div id="active-upgrades" class="upgrade-strip"></div>
+      </div>
+    </div>
+
+    <!-- Baner nowej fali / tip -->
+    <div id="wave-banner" class="wave-banner hidden">
+      <div id="wave-banner-title" class="wave-banner-title">FALA 1</div>
+      <div id="wave-banner-sub" class="wave-banner-sub">Inicjalizacja ochrony systemu...</div>
+    </div>
+
+    <!-- Ekran startowy -->
+    <div id="screen-start" class="overlay">
+      <div class="panel start-panel">
+        <div class="eyebrow">OCHRONA DANYCH W SYSTEMACH INFORMATYCZNYCH</div>
+        <h1 class="game-title">
+          SYS<span class="accent">://</span>DEFENDER
+        </h1>
+        <p class="subtitle">
+          Wciel się w dobrego informatyka, ulepszaj swój arsenał, personalizuj skina i zrób
+          <strong class="accent-soft">maksymalne piu piu</strong> wirusom atakującym bazę danych!
+        </p>
+
+        <div class="controls-grid">
+          <div class="ctrl-item"><kbd>WASD</kbd> / <kbd>↑↓←→</kbd><span>Ruch</span></div>
+          <div class="ctrl-item"><kbd>Mysz</kbd> + <kbd>LPM</kbd><span>Celuj i strzelaj</span></div>
+          <div class="ctrl-item"><kbd>Spacja</kbd><span>Strzał (Auto-Aim!)</span></div>
+          <div class="ctrl-item"><kbd>Shift</kbd><span>Dash — Tunel VPN</span></div>
+          <div class="ctrl-item"><kbd>E</kbd> / <kbd>PPM</kbd><span>Impuls Firewall</span></div>
+          <div class="ctrl-item"><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd><span>Wybór ulepszenia</span></div>
+        </div>
+
+        <div class="btn-row">
+          <button id="btn-start" class="btn-primary" type="button">
+            ▶ URUCHOM SYSTEM
+          </button>
+          <button id="btn-skin" class="btn-accent" type="button">
+            ✦ WARSZTAT SKINA
+          </button>
+          <button id="btn-bestiary" class="btn-secondary" type="button">
+            BAZA ZAGROŻEŃ
+          </button>
+        </div>
+
+        <div class="best-line">
+          Rekord lokalny: <span id="start-best">0</span> pkt
+          <span class="sep">•</span>
+          Najwyższa fala: <span id="start-best-wave">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Warsztat Skina (customizer postaci!) -->
+    <div id="screen-skin" class="overlay hidden">
+      <div class="panel skin-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">PERSONALIZACJA POSTACI</div>
+            <h2 class="panel-title">Warsztat Skina Informatyka</h2>
+          </div>
+          <button id="btn-close-skin" class="btn-secondary small" type="button">✓ Gotowe</button>
+        </div>
+
+        <div class="skin-layout">
+          <div class="skin-preview-col">
+            <div class="skin-preview-frame">
+              <canvas id="skin-preview-canvas" width="260" height="260"></canvas>
+              <div class="preview-caption">Podgląd na żywo • Kliknij „Losuj” po inspirację!</div>
+            </div>
+
+            <div class="section-label">GOTOWE PRESETY</div>
+            <div id="skin-presets" class="preset-grid"></div>
+
+            <div class="btn-row">
+              <button id="btn-skin-random" class="btn-secondary small" type="button">🎲 Losuj Skina</button>
+              <button id="btn-skin-save" class="btn-primary small-primary" type="button">✓ Zapisz i graj</button>
+            </div>
+          </div>
+
+          <div class="skin-controls-col">
+            <div class="skin-group">
+              <div class="skin-group-label">
+                <span>KOLOR BLUZY / ZBROI</span>
+                <input id="skin-color-suit" type="color" value="#1163a8" aria-label="Kolor bluzy">
+              </div>
+              <div id="swatches-suit" class="swatch-row"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label">
+                <span>KOLOR WIZJERA / GOGLI</span>
+                <input id="skin-color-visor" type="color" value="#00f6ff" aria-label="Kolor wizjera">
+              </div>
+              <div id="swatches-visor" class="swatch-row"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label">
+                <span>KOLOR LASERA „PIU PIU”</span>
+                <input id="skin-color-laser" type="color" value="#00f6ff" aria-label="Kolor lasera">
+              </div>
+              <div id="swatches-laser" class="swatch-row"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label"><span>NAKRYCIE GŁOWY</span></div>
+              <div id="opts-hat" class="chip-grid"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label"><span>STYL OCZU / WIZJERA</span></div>
+              <div id="opts-eyes" class="chip-grid"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label"><span>MODEL BLASTERA</span></div>
+              <div id="opts-weapon" class="chip-grid"></div>
+            </div>
+
+            <div class="skin-group">
+              <div class="skin-group-label"><span>EFEKT SMUGI (SHIELD / RUCH)</span></div>
+              <div id="opts-trail" class="chip-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Wybór ulepszenia (Level Up!) -->
+    <div id="screen-levelup" class="overlay hidden">
+      <div class="panel levelup-panel">
+        <div class="eyebrow levelup-eye">⚡ AWANS SYSTEMOWY ⚡</div>
+        <h2 class="panel-title levelup-title">POZIOM <span id="levelup-num">2</span>!</h2>
+        <p class="subtitle compact-sub">Wybierz jedno trwałe ulepszenie dla swojego informatyka (kliknij lub klawisz 1–3):</p>
+        <div id="levelup-cards" class="upgrade-cards-grid"></div>
+      </div>
+    </div>
+
+    <!-- Baza Zagrożeń / Bestiariusz -->
+    <div id="screen-bestiary" class="overlay hidden">
+      <div class="panel bestiary-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">LEKSYKON CYBERBEZPIECZEŃSTWA</div>
+            <h2 class="panel-title">Zagrożenia i Mechanizmy Ochrony</h2>
+          </div>
+          <button id="btn-close-bestiary" class="btn-secondary small" type="button">✕ Zamknij</button>
+        </div>
+
+        <div class="section-label">WIRUSY (PRZECIWNICY)</div>
+        <div id="bestiary-enemies" class="encyclopedia-grid"></div>
+
+        <div class="section-label">POWER-UPY (Zrzuty na arenie)</div>
+        <div id="bestiary-powerups" class="encyclopedia-grid powerups-grid"></div>
+      </div>
+    </div>
+
+    <!-- Pauza -->
+    <div id="screen-pause" class="overlay hidden">
+      <div class="panel compact-panel">
+        <div class="eyebrow">SYSTEM WSTRZYMANY</div>
+        <h2 class="panel-title">PAUZA</h2>
+        <div class="btn-row vertical">
+          <button id="btn-resume" class="btn-primary" type="button">▶ WZNÓW OBRONĘ</button>
+          <button id="btn-pause-skin" class="btn-accent" type="button">✦ WARSZTAT SKINA</button>
+          <button id="btn-pause-bestiary" class="btn-secondary" type="button">BAZA ZAGROŻEŃ</button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button">↻ RESTART</button>
+          <button id="btn-menu-pause" class="btn-ghost" type="button">← MENU GŁÓWNE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ekran końca gry -->
+    <div id="screen-gameover" class="overlay hidden">
+      <div class="panel gameover-panel">
+        <div id="gameover-reason-tag" class="eyebrow danger">SYSTEM ZASZYFROWANY</div>
+        <h2 class="panel-title danger-glow">NARUSZENIE DANYCH!</h2>
+        <p id="gameover-summary" class="subtitle"></p>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">WYNIK</span>
+            <strong id="go-score" class="stat-val accent">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">REKORD</span>
+            <strong id="go-best" class="stat-val">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">FALA / LVL</span>
+            <strong id="go-wave" class="stat-val">1</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">USUNIĘTE WIRUSY</span>
+            <strong id="go-kills" class="stat-val">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">MAX COMBO</span>
+            <strong id="go-combo" class="stat-val">x1</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">CELNOŚĆ</span>
+            <strong id="go-acc" class="stat-val">0%</strong>
+          </div>
+        </div>
+
+        <div class="tip-box">
+          <span class="tip-tag">WSKAZÓWKA BEZPIECZEŃSTWA</span>
+          <p id="go-tip"></p>
+        </div>
+
+        <div class="btn-row">
+          <button id="btn-retry" class="btn-primary" type="button">↻ PRZYWRÓĆ Z BACKUPU (R)</button>
+          <button id="btn-go-skin" class="btn-accent" type="button">✦ ZMIEŃ SKINA</button>
+          <button id="btn-menu-go" class="btn-secondary" type="button">MENU</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js" defer></script>
+</body>
+</html>
