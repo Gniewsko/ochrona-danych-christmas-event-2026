@@ -291,7 +291,9 @@
       this.ctx = null;
       this.master = null;
       this.drive = null;
+      this.reverb = null;
       this.noiseBuf = null;
+      this.rumbleBuf = null;
       this.muted = false;
       this.lastShotAt = 0;
       this.lastVocalShotAt = 0;
@@ -322,27 +324,62 @@
           gain.connect(this.ctx.destination);
           this.master = comp;
 
-          // Ciepłe analogowe nasycenie (mosiężny pazur dla ciężkich strzałów!)
+          // Ciepłe analogowe nasycenie (ciężki przester artyleryjski!)
           const shaper = this.ctx.createWaveShaper();
-          const curve = new Float32Array(512);
-          for (let i = 0; i < 512; i++) {
-            const x = (i * 2) / 512 - 1;
-            curve[i] = Math.tanh(x * 2.15);
+          const curve = new Float32Array(1024);
+          for (let i = 0; i < 1024; i++) {
+            const x = (i * 2) / 1024 - 1;
+            curve[i] = Math.tanh(x * 3.1);
           }
           shaper.curve = curve;
           shaper.oversample = '2x';
           const driveGain = this.ctx.createGain();
-          driveGain.gain.value = 0.88;
+          driveGain.gain.value = 0.9;
           shaper.connect(driveGain);
           driveGain.connect(this.master);
           this.drive = shaper;
 
-          // Wspólny bufor szumu do spółgłoski "P" i ostatniego tchnienia wirusów
-          const len = Math.floor(this.ctx.sampleRate * 1.2);
+          // Echo / pogłos hali stalowej (ConvolverNode — zero zewnętrznych plików!)
+          try {
+            const revLen = Math.floor(this.ctx.sampleRate * 1.45);
+            const revBuf = this.ctx.createBuffer(2, revLen, this.ctx.sampleRate);
+            for (let ch = 0; ch < 2; ch++) {
+              const rd = revBuf.getChannelData(ch);
+              let last = 0;
+              for (let i = 0; i < revLen; i++) {
+                const env = Math.pow(1 - i / revLen, 2.35);
+                const white = Math.random() * 2 - 1;
+                last = last * 0.72 + white * 0.28;
+                rd[i] = last * env;
+              }
+            }
+            const conv = this.ctx.createConvolver();
+            conv.buffer = revBuf;
+            const revGain = this.ctx.createGain();
+            revGain.gain.value = 0.42;
+            conv.connect(revGain);
+            revGain.connect(this.master);
+            this.reverb = conv;
+          } catch (_) {
+            this.reverb = null;
+          }
+
+          // Wspólny bufor szumu białego (trzask wystrzału, P!, wydechy)
+          const len = Math.floor(this.ctx.sampleRate * 1.6);
           this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
           const data = this.noiseBuf.getChannelData(0);
           for (let i = 0; i < len; i++) {
             data[i] = Math.random() * 2 - 1;
+          }
+
+          // Ciężki szum brązowy (niski dudniący huk artylerii!)
+          const rLen = Math.floor(this.ctx.sampleRate * 1.8);
+          this.rumbleBuf = this.ctx.createBuffer(1, rLen, this.ctx.sampleRate);
+          const rData = this.rumbleBuf.getChannelData(0);
+          let lastR = 0;
+          for (let i = 0; i < rLen; i++) {
+            lastR = (lastR + 0.04 * (Math.random() * 2 - 1)) / 1.04;
+            rData[i] = Math.max(-1, Math.min(1, lastR * 3.4));
           }
         }
         if (this.ctx.state === 'suspended') {
@@ -509,53 +546,98 @@
 
     shoot(upgraded = false, overclock = false) {
       const now = performance.now();
-      if (now - this.lastShotAt < 48) return;
+      const minGap = overclock ? 72 : 98;
+      if (now - this.lastShotAt < minGap) {
+        // Szybki ogień w Overclock: mniejsze basowe uderzenie, zero piskliwego szumu
+        if (now - this.lastShotAt >= 45) {
+          this._tone(110, 32, 0.1, 'sine', 0.16, 0, true);
+        }
+        return;
+      }
       this.lastShotAt = now;
       this.shotCount += 1;
-      const jitter = 0.92 + Math.random() * 0.16;
+      const jitter = 0.9 + Math.random() * 0.2;
       const heavyGun = skin.weapon === 'cannon';
-      const power = overclock ? 1.18 : heavyGun ? 1.12 : upgraded ? 1.06 : 1;
+      const power = overclock ? 1.18 : heavyGun ? 1.15 : upgraded ? 1.06 : 1;
 
-      // 1. Potężne uderzenie sub-basu (czujesz strzał na klacie!)
-      this._tone((heavyGun ? 150 : 175) * jitter, 38, overclock ? 0.19 : 0.16, 'sine', Math.min(0.32, 0.25 * power), 0, true);
+      try {
+        const t = this.ctx && this.ctx.state === 'running' ? this.ctx.currentTime : -1;
+        if (t < 0 || this.muted) return;
 
-      // 2. Mosiężny, gruby ryk ciężkiego blastera (podwójny detuned sawtooth!)
-      this._brassBlast(
-        (heavyGun ? 275 : overclock ? 360 : 320) * jitter,
-        heavyGun ? 68 : 78,
-        heavyGun ? 0.2 : 0.165,
-        Math.min(0.24, 0.18 * power),
-        0
-      );
+        // 1. SEJSMICZNY SUB-BAS (kopnięcie działa 155 mm!)
+        const subA = this.ctx.createOscillator();
+        const subAG = this.ctx.createGain();
+        subA.type = 'sine';
+        subA.frequency.setValueAtTime((heavyGun ? 128 : 146) * jitter, t);
+        subA.frequency.exponentialRampToValueAtTime(24, t + (heavyGun ? 0.32 : 0.26));
+        subAG.gain.setValueAtTime(0.0001, t);
+        subAG.gain.linearRampToValueAtTime(Math.min(0.55, 0.44 * power), t + 0.006);
+        subAG.gain.exponentialRampToValueAtTime(0.0001, t + (heavyGun ? 0.36 : 0.3));
+        subA.connect(subAG);
+        subAG.connect(this._out(true));
+        subA.start(t); subA.stop(t + 0.39);
 
-      // 3. Metaliczne "K-CHK!" / huk komory zamkowej + brzęknięcie łuski
-      this._noiseSweep(920 * jitter, 240, 0.055, 1.3, 0.16 * power, 0, true);
-      if (this.shotCount % 2 === 0) {
-        // Ciche mosiężne "cyk" spadającej łuski!
-        this._tone(2450 * jitter, 1850 * jitter, 0.045, 'triangle', 0.018, 0.095 + Math.random() * 0.04);
-      }
+        // Drugi niski korpus (słyszalny też na małych głośnikach laptopa!)
+        const subB = this.ctx.createOscillator();
+        const subBG = this.ctx.createGain();
+        subB.type = 'triangle';
+        subB.frequency.setValueAtTime((heavyGun ? 210 : 240) * jitter, t);
+        subB.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+        subBG.gain.setValueAtTime(0.0001, t);
+        subBG.gain.linearRampToValueAtTime(Math.min(0.36, 0.28 * power), t + 0.004);
+        subBG.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+        subB.connect(subBG);
+        subBG.connect(this._out(true));
+        subB.start(t); subB.stop(t + 0.21);
 
-      // 4. Niski, mocny, barytonowy krzyk „PIUUU!” (żadnych cienkich piszczałek!)
-      if (now - this.lastVocalShotAt >= (overclock ? 70 : 88)) {
-        this.lastVocalShotAt = now;
-        const isHype = overclock || heavyGun || (this.shotCount % 5 === 0);
-        const dur = isHype ? 0.21 : 0.165;
-        this._noiseSweep(1150 * jitter, 380, 0.032, 1.2, 0.13, 0, true);
-        this._formantVoice({
-          delay: 0.01,
-          duration: dur,
-          pStart: (heavyGun ? 275 : isHype ? 345 : 310) * jitter,
-          pPeak: (heavyGun ? 320 : isHype ? 415 : 365) * jitter,
-          pEnd: (heavyGun ? 78 : 96) * jitter,
-          f1Start: 390,
-          f1End: 250,
-          f2Start: isHype ? 1850 : 1580,
-          f2End: 540,
-          q: 4.4,
-          gainPeak: isHype ? 0.17 : 0.135,
-          heavy: true
-        });
-      }
+        // 2. POTĘŻNY HUK PROCHOWY + TOCZĄCY SIĘ GRZMOT (brązowy szum przez LP!)
+        if (this.rumbleBuf) {
+          const rSrc = this.ctx.createBufferSource();
+          rSrc.buffer = this.rumbleBuf;
+          const rLp = this.ctx.createBiquadFilter();
+          rLp.type = 'lowpass';
+          rLp.Q.setValueAtTime(1.4, t);
+          rLp.frequency.setValueAtTime((heavyGun ? 680 : 820) * jitter, t);
+          rLp.frequency.exponentialRampToValueAtTime(62, t + (heavyGun ? 0.52 : 0.42));
+          const rGain = this.ctx.createGain();
+          rGain.gain.setValueAtTime(0.0001, t);
+          rGain.gain.linearRampToValueAtTime(Math.min(0.65, 0.52 * power), t + 0.005);
+          rGain.gain.exponentialRampToValueAtTime(0.0001, t + (heavyGun ? 0.58 : 0.46));
+          rSrc.connect(rLp);
+          rLp.connect(rGain);
+          rGain.connect(this._out(true));
+          if (this.reverb) rGain.connect(this.reverb);
+          rSrc.start(t, Math.random() * 0.45, 0.65);
+          rSrc.stop(t + 0.68);
+        }
+
+        // 3. OSTRY TRZASK FALI UDERZENIOWEJ ("KRAK!!" z lufy)
+        if (this.noiseBuf) {
+          const cSrc = this.ctx.createBufferSource();
+          cSrc.buffer = this.noiseBuf;
+          const cBp = this.ctx.createBiquadFilter();
+          cBp.type = 'bandpass';
+          cBp.Q.setValueAtTime(0.75, t);
+          cBp.frequency.setValueAtTime(1450 * jitter, t);
+          cBp.frequency.exponentialRampToValueAtTime(220, t + 0.095);
+          const cGain = this.ctx.createGain();
+          cGain.gain.setValueAtTime(0.0001, t);
+          cGain.gain.linearRampToValueAtTime(Math.min(0.45, 0.34 * power), t + 0.002);
+          cGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+          cSrc.connect(cBp);
+          cBp.connect(cGain);
+          cGain.connect(this._out(true));
+          if (this.reverb) cGain.connect(this.reverb);
+          cSrc.start(t, Math.random() * 0.5, 0.14);
+          cSrc.stop(t + 0.15);
+        }
+
+        // 4. Ciężki stalowy łoskot zamka / odrzutu armaty po strzale
+        this._tone(165 * jitter, 48, 0.09, 'triangle', 0.14, 0.075, true);
+        if (this.shotCount % 2 === 0) {
+          this._tone(2150 * jitter, 1480 * jitter, 0.055, 'triangle', 0.024, 0.13);
+        }
+      } catch (_) {}
     }
 
     droneShoot() {
@@ -616,11 +698,11 @@
         this._formantVoice({
           duration: 1.05, pStart: 270, pPeak: 310, pEnd: 52,
           f1Start: 620, f1End: 260, f2Start: 1080, f2End: 580,
-          q: 5.5, gainPeak: 0.22, vibratoHz: 9, vibratoDepth: 16, onDone: done
+          q: 5.5, gainPeak: 0.22, vibratoHz: 9, vibratoDepth: 16, onDone: done, heavy: true
         });
-        this._noiseSweep(1900, 260, 1.15, 1.2, 0.16, 0.06);
-        this._tone(140, 36, 0.65, 'sawtooth', 0.14, 0.04);
-        this._tone(110, 28, 0.55, 'sawtooth', 0.11, 0.35);
+        this._noiseSweep(1900, 260, 1.15, 1.2, 0.16, 0.06, true);
+        this._tone(140, 32, 0.72, 'sine', 0.34, 0.02, true);
+        this._tone(110, 26, 0.62, 'sawtooth', 0.14, 0.35, true);
       } else if (enemyType === 'ransomware') {
         this.deathEnds.push(now + 560);
         // Głębokie stęknięcie "UOOOOGHhh... *wydech*"
@@ -1596,10 +1678,22 @@
     }
 
     state.shotsFired += totalShots;
-    player.muzzleFlash = 0.08;
-    player.recoil = skin.weapon === 'cannon' ? 6.8 : 5.2;
-    state.shake = Math.max(state.shake, nova ? 4.8 : skin.weapon === 'cannon' ? 3.8 : overclock ? 3.2 : 2.5);
+    player.muzzleFlash = 0.095;
+    player.recoil = skin.weapon === 'cannon' ? 8.2 : 6.4;
+    state.shake = Math.max(state.shake, nova ? 5.8 : skin.weapon === 'cannon' ? 5.0 : overclock ? 4.2 : 3.6);
     sfx.shoot(upgraded, overclock || nova);
+    // Kłąb dymu prochowego z lufy artylerii!
+    for (let i = 0; i < (skin.weapon === 'cannon' ? 6 : 4); i++) {
+      const sa = aimAngle + (Math.random() - 0.5) * 0.9;
+      const ss = 45 + Math.random() * 110;
+      particles.push({
+        x: muzzleX, y: muzzleY,
+        vx: Math.cos(sa) * ss, vy: Math.sin(sa) * ss,
+        size: 5 + Math.random() * 5,
+        color: i % 2 === 0 ? 'rgba(255, 200, 110, 0.85)' : 'rgba(170, 185, 205, 0.55)',
+        life: 0.28 + Math.random() * 0.16, maxLife: 0.44
+      });
+    }
     // Wylatujące mosiężne łuski z boku broni!
     if (shellCasings.length > 42) shellCasings.shift();
     const ejectAng = aimAngle + Math.PI * 0.55 + (Math.random() - 0.5) * 0.45;
@@ -1614,9 +1708,9 @@
       life: 1.35,
       maxLife: 1.35
     });
-    if (Math.random() < (overclock ? 0.5 : 0.24)) {
-      const piuLabel = overclock ? 'PIUUU!' : skin.weapon === 'cannon' ? 'BOOM!' : Math.random() > 0.5 ? 'PIU!' : 'BACH!';
-      addFloatText(muzzleX + (Math.random() - 0.5) * 14, muzzleY - 12, piuLabel, boltColor, overclock ? 12 : 10);
+    if (Math.random() < (overclock ? 0.45 : 0.22)) {
+      const piuLabel = overclock ? 'KABOOM!' : skin.weapon === 'cannon' ? 'BOOM!' : Math.random() > 0.5 ? 'BUM!' : 'HUK!';
+      addFloatText(muzzleX + (Math.random() - 0.5) * 14, muzzleY - 12, piuLabel, '#ffda59', overclock ? 13 : 11);
     }
 
     // Iskry z lufy

@@ -42,5 +42,5 @@ Zlikwidowane wirusy zostawiają kryształy XP. Po napełnieniu paska XP wybieras
 - **DDoS / Botnet**, **Robak (Worm)**, **Koń Trojański (`UPD.EXE`)**, **Phishing (Haczyk)**, **Spyware (Szpieg)**, **Ransomware (Szyfrator)** oraz boss **Zero-Day Rootkit** co 3. falę.
 
 ## Dźwięki (Web Audio API — zero plików!)
-- Wykrzykiwane formantowe **„PIU-PIU!”** przy strzelaniu (z kompresorem chroniącym przed przesterem).
+- **Ciężka artyleria** przy strzelaniu: sejsmiczny sub-bas, dudniący huk brązowego szumu, ostry trzask fali uderzeniowej, echo hali (`ConvolverNode`), łoskot zamka i nasycenie `WaveShaperNode`.
 - Unikalne **ostatnie tchnienie wirusów** po eliminacji (pisk dla DDoS/mini-robaków, dramatyczne stęknięcie + wydech dla normalnych i ransomware, epickie „NOOOOOO...” dla bossa).
