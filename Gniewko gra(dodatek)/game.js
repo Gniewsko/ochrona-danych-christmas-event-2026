@@ -289,10 +289,16 @@
   class SoundEngine {
     constructor() {
       this.ctx = null;
+      this.master = null;
+      this.noiseBuf = null;
       this.muted = false;
       this.lastShotAt = 0;
+      this.lastVocalShotAt = 0;
+      this.lastDeathAt = 0;
       this.lastXpAt = 0;
       this.xpStreak = 0;
+      this.shotCount = 0;
+      this.deathEnds = [];
     }
 
     unlock() {
@@ -302,6 +308,26 @@
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return;
           this.ctx = new AC();
+          // Kompresor chroniący przed przesterem przy masowych wybuchach
+          const comp = this.ctx.createDynamicsCompressor();
+          comp.threshold.value = -16;
+          comp.knee.value = 18;
+          comp.ratio.value = 6;
+          comp.attack.value = 0.004;
+          comp.release.value = 0.14;
+          const gain = this.ctx.createGain();
+          gain.gain.value = 0.92;
+          comp.connect(gain);
+          gain.connect(this.ctx.destination);
+          this.master = comp;
+
+          // Wspólny bufor szumu do spółgłoski "P" i ostatniego tchnienia wirusów
+          const len = Math.floor(this.ctx.sampleRate * 1.2);
+          this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) {
+            data[i] = Math.random() * 2 - 1;
+          }
         }
         if (this.ctx.state === 'suspended') {
           this.ctx.resume().catch(() => {});
@@ -312,6 +338,10 @@
     toggleMute() {
       this.muted = !this.muted;
       return this.muted;
+    }
+
+    _out() {
+      return this.master || (this.ctx && this.ctx.destination);
     }
 
     _tone(freqStart, freqEnd, duration, type = 'triangle', gainPeak = 0.08, delay = 0) {
@@ -329,9 +359,100 @@
         gain.gain.linearRampToValueAtTime(gainPeak, t + 0.007);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
         osc.connect(gain);
-        gain.connect(this.ctx.destination);
+        gain.connect(this._out());
         osc.start(t);
         osc.stop(t + duration + 0.015);
+      } catch (_) {}
+    }
+
+    _noiseSweep(startFreq, endFreq, duration, q = 1.6, gainPeak = 0.08, delay = 0) {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running' || !this.noiseBuf) return;
+      try {
+        const t = this.ctx.currentTime + delay;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.setValueAtTime(q, t);
+        filter.frequency.setValueAtTime(Math.max(80, startFreq), t);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(80, endFreq), t + duration);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(gainPeak, t + Math.min(0.025, duration * 0.25));
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this._out());
+        src.start(t, Math.random() * 0.4, duration + 0.02);
+        src.stop(t + duration + 0.03);
+      } catch (_) {}
+    }
+
+    // Formantowy krzyk wokalny (np. "PIU!", "AAGH!", "NOOOO!")
+    _formantVoice(opts) {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      try {
+        const {
+          delay = 0, duration = 0.16,
+          pStart = 600, pPeak = null, pEnd = 220,
+          f1Start = 350, f1End = 310,
+          f2Start = 2200, f2End = 780,
+          q = 6.5, gainPeak = 0.11,
+          vibratoHz = 0, vibratoDepth = 0,
+          onDone = null
+        } = opts;
+        const t = this.ctx.currentTime + delay;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(Math.max(45, pStart), t);
+        if (pPeak) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(45, pPeak), t + duration * 0.22);
+        }
+        osc.frequency.exponentialRampToValueAtTime(Math.max(45, pEnd), t + duration);
+
+        // Opcjonalne drżenie głosu (dramatyczne ostatnie tchnienie!)
+        let lfo = null;
+        if (vibratoHz > 0 && vibratoDepth > 0) {
+          lfo = this.ctx.createOscillator();
+          const lfoGain = this.ctx.createGain();
+          lfo.frequency.setValueAtTime(vibratoHz, t);
+          lfoGain.gain.setValueAtTime(vibratoDepth, t);
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+          lfo.start(t);
+          lfo.stop(t + duration + 0.03);
+        }
+
+        const f1 = this.ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.Q.setValueAtTime(q, t);
+        f1.frequency.setValueAtTime(Math.max(120, f1Start), t);
+        f1.frequency.exponentialRampToValueAtTime(Math.max(120, f1End), t + duration);
+
+        const f2 = this.ctx.createBiquadFilter();
+        f2.type = 'bandpass';
+        f2.Q.setValueAtTime(q * 0.9, t);
+        f2.frequency.setValueAtTime(Math.max(200, f2Start), t);
+        f2.frequency.exponentialRampToValueAtTime(Math.max(200, f2End), t + duration);
+
+        const g1 = this.ctx.createGain();
+        g1.gain.value = 0.72;
+        const g2 = this.ctx.createGain();
+        g2.gain.value = 0.55;
+
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(gainPeak, t + Math.min(0.018, duration * 0.14));
+        env.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+
+        osc.connect(f1); osc.connect(f2);
+        f1.connect(g1); f2.connect(g2);
+        g1.connect(env); g2.connect(env);
+        env.connect(this._out());
+
+        osc.start(t);
+        osc.stop(t + duration + 0.03);
+        if (onDone) osc.onended = onDone;
       } catch (_) {}
     }
 
@@ -339,10 +460,37 @@
       const now = performance.now();
       if (now - this.lastShotAt < 42) return;
       this.lastShotAt = now;
-      const jitter = 0.92 + Math.random() * 0.16;
-      const boost = overclock ? 1.24 : upgraded ? 1.12 : 1;
-      this._tone(1060 * boost * jitter, 240 * jitter, 0.09, overclock ? 'sawtooth' : 'triangle', overclock ? 0.055 : 0.058);
-      this._tone(1620 * boost * jitter, 520 * jitter, 0.052, 'sine', 0.025);
+      this.shotCount += 1;
+      const jitter = 0.9 + Math.random() * 0.22;
+      const boost = overclock ? 1.22 : upgraded ? 1.1 : 1;
+
+      // Chrupiąca warstwa laserowa w tle
+      this._tone(1280 * boost * jitter, 240 * jitter, 0.085, overclock ? 'sawtooth' : 'triangle', overclock ? 0.05 : 0.055);
+
+      // Dopaminowy wykrzykiwany „PIU!” (spółgłoska P + przejście samogłoski I -> U!)
+      if (now - this.lastVocalShotAt >= (overclock ? 62 : 76)) {
+        this.lastVocalShotAt = now;
+        const isHype = overclock || (this.shotCount % 6 === 0);
+        const dur = isHype ? 0.165 : 0.135;
+        // Wybuchowe "P!"
+        this._noiseSweep(1600 * jitter, 680, 0.022, 1.4, isHype ? 0.12 : 0.09);
+        // Krzyknięte "I -> U!" (jasny falset / entuzjastyczne PIUUU!)
+        this._formantVoice({
+          delay: 0.008,
+          duration: dur,
+          pStart: (isHype ? 640 : 520) * boost * jitter,
+          pPeak: (isHype ? 840 : 660) * boost * jitter,
+          pEnd: (isHype ? 235 : 210) * jitter,
+          f1Start: 340,
+          f1End: 295,
+          f2Start: isHype ? 2650 : 2300,
+          f2End: 740,
+          q: 6.2,
+          gainPeak: isHype ? 0.145 : 0.115
+        });
+        // Delikatny świst powietrza przy krzyku
+        this._noiseSweep(2400 * jitter, 900, dur * 0.85, 2.2, isHype ? 0.04 : 0.025, 0.01);
+      }
     }
 
     droneShoot() {
@@ -378,15 +526,63 @@
       this._tone(1046, 2092, 0.28, 'sine', 0.055, 0.24);
     }
 
-    kill(heavy = false, combo = 1) {
-      const pitchBoost = Math.min(1.65, 1 + (combo - 1) * 0.05);
+    kill(heavy = false, combo = 1, enemyType = 'ddos') {
+      const pitchBoost = Math.min(1.5, 1 + (combo - 1) * 0.04);
+      const now = performance.now();
+      const jitter = 0.88 + Math.random() * 0.24;
+
       if (heavy) {
         this._tone(190, 42, 0.28, 'sawtooth', 0.1);
         this._tone(540 * pitchBoost, 150, 0.2, 'triangle', 0.068, 0.02);
-        this._tone(880 * pitchBoost, 320, 0.14, 'sine', 0.04, 0.04);
       } else {
-        this._tone(360 * pitchBoost, 92, 0.11, 'sawtooth', 0.05);
-        this._tone(740 * pitchBoost, 240, 0.09, 'triangle', 0.04, 0.015);
+        this._tone(360 * pitchBoost, 92, 0.11, 'sawtooth', 0.048);
+        this._tone(740 * pitchBoost, 240, 0.09, 'triangle', 0.036, 0.015);
+      }
+
+      // Ostatnie tchnienie wirusa! (limit polifonii na znacznikach czasu — bezpieczne przy EMP)
+      this.deathEnds = this.deathEnds.filter((ts) => ts > now);
+      if (enemyType !== 'boss' && (this.deathEnds.length >= 4 || now - this.lastDeathAt < 58)) return;
+      this.lastDeathAt = now;
+      const done = null;
+
+      if (enemyType === 'boss') {
+        this.deathEnds.push(now + 1150);
+        // Epickie "NOOOOOO... *pssshhh*"
+        this._formantVoice({
+          duration: 1.05, pStart: 270, pPeak: 310, pEnd: 52,
+          f1Start: 620, f1End: 260, f2Start: 1080, f2End: 580,
+          q: 5.5, gainPeak: 0.22, vibratoHz: 9, vibratoDepth: 16, onDone: done
+        });
+        this._noiseSweep(1900, 260, 1.15, 1.2, 0.16, 0.06);
+        this._tone(140, 36, 0.65, 'sawtooth', 0.14, 0.04);
+        this._tone(110, 28, 0.55, 'sawtooth', 0.11, 0.35);
+      } else if (enemyType === 'ransomware') {
+        this.deathEnds.push(now + 560);
+        // Głębokie stęknięcie "UOOOOGHhh... *wydech*"
+        this._formantVoice({
+          duration: 0.52, pStart: 185 * jitter, pPeak: 215 * jitter, pEnd: 58,
+          f1Start: 460, f1End: 280, f2Start: 880, f2End: 540,
+          q: 5.8, gainPeak: 0.18, vibratoHz: 11, vibratoDepth: 12, onDone: done
+        });
+        this._noiseSweep(1400, 300, 0.55, 1.4, 0.12, 0.05);
+      } else if (enemyType === 'ddos' || enemyType === 'miniworm') {
+        this.deathEnds.push(now + 240);
+        // Szybki komiczny pisk-wydech "EEK! *pf*"
+        this._formantVoice({
+          duration: 0.21, pStart: 560 * jitter, pPeak: 690 * jitter, pEnd: 170 * jitter,
+          f1Start: 420, f1End: 310, f2Start: 2250, f2End: 880,
+          q: 6.4, gainPeak: 0.11, vibratoHz: 18, vibratoDepth: 14, onDone: done
+        });
+        this._noiseSweep(2100, 620, 0.18, 2.0, 0.055, 0.04);
+      } else {
+        this.deathEnds.push(now + 430);
+        // Dramatyczne "AAA-UGHHH... *ostatnie tchnienie*"
+        this._formantVoice({
+          duration: 0.39, pStart: 350 * jitter, pPeak: 410 * jitter, pEnd: 92 * jitter,
+          f1Start: 780, f1End: 330, f2Start: 1320, f2End: 680,
+          q: 5.6, gainPeak: 0.145, vibratoHz: 13, vibratoDepth: 13, onDone: done
+        });
+        this._noiseSweep(1750, 340, 0.42, 1.5, 0.095, 0.055);
       }
     }
 
@@ -1337,6 +1533,10 @@
     player.recoil = 4.2;
     state.shake = Math.max(state.shake, nova ? 3.8 : overclock ? 2.5 : 1.5);
     sfx.shoot(upgraded, overclock || nova);
+    if (Math.random() < (overclock ? 0.5 : 0.24)) {
+      const piuLabel = overclock ? 'PIUUU!' : Math.random() > 0.5 ? 'PIU!' : 'PJEW!';
+      addFloatText(muzzleX + (Math.random() - 0.5) * 14, muzzleY - 12, piuLabel, boltColor, overclock ? 12 : 10);
+    }
 
     // Iskry z lufy
     const sparkCount = overclock ? 7 : upgraded ? 5 : 3;
@@ -1591,7 +1791,13 @@
     burstParticles(e.x, e.y, info.color, e.type === 'boss' ? 68 : isHeavy ? 32 : 16, e.type === 'boss' ? 420 : 250);
     spawnRing(e.x, e.y, info.color, e.type === 'boss' ? 180 : isHeavy ? 88 : 44, e.type === 'boss' ? 0.6 : 0.3, isHeavy ? 6 : 3.5);
     addFloatText(e.x, e.y - 12, `+${gained}`, multiplier >= 4 ? '#ff4fa3' : multiplier >= 2 ? '#ffe066' : info.color, isHeavy ? 19 : 14);
-    sfx.kill(isHeavy, multiplier);
+    if (e.type === 'boss') {
+      addFloatText(e.x, e.y - 44, 'NOOOOOO... x_x', '#ff7092', 20);
+    } else if (Math.random() < 0.42 || isHeavy) {
+      const gasps = ['AGH!', 'BLEH!', 'x_x', 'UGHH!', 'PFF!'];
+      addFloatText(e.x + (Math.random() - 0.5) * 20, e.y + 8, gasps[Math.floor(Math.random() * gasps.length)], '#ffb3c4', isHeavy ? 14 : 11);
+    }
+    sfx.kill(isHeavy, multiplier, e.type);
 
     // Ślad / wypalenie glitch na płycie głównej
     if (state.decals.length > 32) state.decals.shift();
